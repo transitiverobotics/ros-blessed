@@ -8,6 +8,11 @@ const fakeROS = {
     {name: '/a/b', type: 'std_msgs/msg/String'},
     {name: '/rosout', type: 'rcl_interfaces/msg/Log'},
   ]}),
+  getServices: async () => ['/talker/trigger', '/add_two_ints'],
+  getService: async (name) => name == '/add_two_ints' ?
+    {name, type: 'example_interfaces/srv/AddTwoInts', template: {a: 0, b: 0}} :
+    {name, type: 'std_srvs/srv/Trigger', template: {}},
+  callService: async () => ({success: true, message: 'hello'}),
   subscribed: [],
   async subscribe(topic, callback) {
     this.subscribed.push(topic);
@@ -90,15 +95,50 @@ describe('App', () => {
     assert.doesNotMatch(lastFrame(), /\/rosq1/);
     stdin.write('2'); // hotkeys work again
     await tick();
-    assert.match(lastFrame(), /services screen/);
+    assert.match(lastFrame(), /\/talker\/trigger/);
     unmount();
   });
 
   it('shows a placeholder for screens not ported yet', async () => {
     const {lastFrame, stdin, unmount} = render(<App ros={fakeROS} />);
+    stdin.write('3');
+    await tick();
+    assert.match(lastFrame(), /TF screen is not ported/);
+    unmount();
+  });
+
+  it('lists services and calls one without arguments', async () => {
+    const {lastFrame, stdin, unmount} = render(<App ros={fakeROS} />);
     stdin.write('2');
     await tick();
-    assert.match(lastFrame(), /services screen is not ported/);
+    // sorted
+    assert.match(lastFrame(), /\/add_two_ints[\s\S]*\/talker\/trigger/);
+    stdin.write(DOWN);
+    await tick();
+    stdin.write('\r');
+    await tick();
+    assert.match(lastFrame(), /Type: std_srvs\/srv\/Trigger/);
+    assert.match(lastFrame(), /"message": "hello"/);
+    stdin.write('\u001B'); // back to the list
+    await tick();
+    assert.match(lastFrame(), /\/add_two_ints/);
+    stdin.write('\r'); // needs arguments
+    await tick();
+    assert.match(lastFrame(), /not supported yet. Request: {"a":0,"b":0}/);
+    unmount();
+  });
+
+  it('shows a failed service call as an error', async () => {
+    const failing = {...fakeROS,
+      callService: async () => ({success: false, error: 'timeout'})};
+    const {lastFrame, stdin, unmount} = render(<App ros={failing} />);
+    stdin.write('2');
+    await tick();
+    stdin.write(DOWN);
+    await tick();
+    stdin.write('\r');
+    await tick();
+    assert.match(lastFrame(), /call failed: timeout/);
     unmount();
   });
 });

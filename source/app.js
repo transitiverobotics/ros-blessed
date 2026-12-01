@@ -2,6 +2,7 @@ import React, { useState, useRef } from 'react';
 import { Box, Text, useInput, useApp } from 'ink';
 import Topics from './Topics.js';
 import Echo from './Echo.js';
+import { Services, ServiceCall } from './Services.js';
 
 const TABS = [
   {key: '1', name: 'topics'},
@@ -23,7 +24,8 @@ function TabBar({active}) {
 /** The ros-blessed UI: a tab bar (number keys) and the active screen. */
 export default function App({ros}) {
   const [tab, setTab] = useState(null);
-  const [topic, setTopic] = useState(null);
+  // the topic or service opened from the list on the current tab
+  const [detail, setDetail] = useState(null);
   // While a list is searching, keys go to the search, not to the hotkeys.
   // A ref, not state, so keys typed right after '/' already see it.
   const searching = useRef(false);
@@ -35,8 +37,8 @@ export default function App({ros}) {
 
   useInput((input, key) => {
     if (searching.current) return;
-    if (key.escape && topic) {
-      setTopic(null); // back to the topic tree
+    if (key.escape && detail) {
+      setDetail(null); // back to the list
       return;
     }
     if (input == 'q' || key.escape) {
@@ -46,16 +48,21 @@ export default function App({ros}) {
     const next = TABS.find(t => t.key == input);
     if (next) {
       setTab(next.name);
-      setTopic(null);
+      setDetail(null);
     }
   });
 
   let body;
-  if (tab == 'topics' && topic) {
-    body = <Echo key={topic} ros={ros} topic={topic}
+  if (tab == 'topics' && detail) {
+    body = <Echo key={detail} ros={ros} topic={detail}
       onSearching={setSearching} />;
   } else if (tab == 'topics') {
-    body = <Topics ros={ros} onSelect={setTopic} onSearching={setSearching} />;
+    body = <Topics ros={ros} onSelect={setDetail} onSearching={setSearching} />;
+  } else if (tab == 'services' && detail) {
+    body = <ServiceCall key={detail} ros={ros} name={detail} />;
+  } else if (tab == 'services') {
+    body = <Services ros={ros} onSelect={setDetail}
+      onSearching={setSearching} />;
   } else if (tab) {
     body = <Text>The {tab} screen is not ported to Ink yet.</Text>;
   } else {
