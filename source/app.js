@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { Box, Text, useInput, useApp } from 'ink';
 import Topics from './Topics.js';
+import Echo from './Echo.js';
 
 const TABS = [
   {key: '1', name: 'topics'},
@@ -26,11 +27,18 @@ export default function App({ros}) {
   // While a list is searching, keys go to the search, not to the hotkeys.
   // A ref, not state, so keys typed right after '/' already see it.
   const searching = useRef(false);
-  const setSearching = (value) => searching.current = value;
+  // Clear the flag only after the current key is handled: the Esc that
+  // ends a search must not also leave the screen or quit.
+  const setSearching = (value) => value ? searching.current = true :
+    setImmediate(() => searching.current = false);
   const {exit} = useApp();
 
   useInput((input, key) => {
     if (searching.current) return;
+    if (key.escape && topic) {
+      setTopic(null); // back to the topic tree
+      return;
+    }
     if (input == 'q' || key.escape) {
       exit();
       return;
@@ -44,8 +52,8 @@ export default function App({ros}) {
 
   let body;
   if (tab == 'topics' && topic) {
-    // topic echo gets ported in the next PR
-    body = <Text>Topic: {topic} (echo not ported to Ink yet)</Text>;
+    body = <Echo key={topic} ros={ros} topic={topic}
+      onSearching={setSearching} />;
   } else if (tab == 'topics') {
     body = <Topics ros={ros} onSelect={setTopic} onSearching={setSearching} />;
   } else if (tab) {

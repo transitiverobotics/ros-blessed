@@ -63,15 +63,16 @@ class ROS {
       ({name, type: type || types[0]}))};
   }
 
+  /** Subscribe to topic; resolves to a handle whose shutdown() ends only
+    this subscription. Rejects when the topic is not published. */
   async subscribe(topic, callback) {
     const {topics} = await this.getTopics();
     const info = _.find(topics, {name: topic});
     if (!info) {
-      log(`topic ${topic} not found`);
-      return;
+      throw new Error(`topic ${topic} not found`);
     }
     // ROS 1 also passes the message size; ROS 2 only the message
-    this.ros.subscribe(topic, info.type, (data, size, nodeUri) =>
+    return this.ros.subscribe(topic, info.type, (data, size, nodeUri) =>
       callback(data, info.type, size, nodeUri));
   }
 
