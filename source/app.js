@@ -1,0 +1,61 @@
+import React, { useState, useRef } from 'react';
+import { Box, Text, useInput, useApp } from 'ink';
+import Topics from './Topics.js';
+
+const TABS = [
+  {key: '1', name: 'topics'},
+  {key: '2', name: 'services'},
+  {key: '3', name: 'TF'},
+];
+
+function TabBar({active}) {
+  return <Box>
+    {TABS.map(tab =>
+      <Text key={tab.key} backgroundColor='#202020'
+        color={tab.name == active ? '#00ff00' : 'white'}>
+        {' '}{tab.key}:{tab.name}{' '}
+      </Text>
+    )}
+  </Box>;
+}
+
+/** The ros-blessed UI: a tab bar (number keys) and the active screen. */
+export default function App({ros}) {
+  const [tab, setTab] = useState(null);
+  const [topic, setTopic] = useState(null);
+  // While a list is searching, keys go to the search, not to the hotkeys.
+  // A ref, not state, so keys typed right after '/' already see it.
+  const searching = useRef(false);
+  const setSearching = (value) => searching.current = value;
+  const {exit} = useApp();
+
+  useInput((input, key) => {
+    if (searching.current) return;
+    if (input == 'q' || key.escape) {
+      exit();
+      return;
+    }
+    const next = TABS.find(t => t.key == input);
+    if (next) {
+      setTab(next.name);
+      setTopic(null);
+    }
+  });
+
+  let body;
+  if (tab == 'topics' && topic) {
+    // topic echo gets ported in the next PR
+    body = <Text>Topic: {topic} (echo not ported to Ink yet)</Text>;
+  } else if (tab == 'topics') {
+    body = <Topics ros={ros} onSelect={setTopic} onSearching={setSearching} />;
+  } else if (tab) {
+    body = <Text>The {tab} screen is not ported to Ink yet.</Text>;
+  } else {
+    body = <Text>Select a tab (using number keys) to get started. q quits.</Text>;
+  }
+
+  return <Box flexDirection='column'>
+    <TabBar active={tab} />
+    {body}
+  </Box>;
+}

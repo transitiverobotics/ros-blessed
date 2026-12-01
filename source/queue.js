@@ -1,6 +1,5 @@
-
 /** Simple, fixed size queue, extends array */
-class Queue extends Array {
+export default class Queue extends Array {
   constructor(size) {
     super();
     this.size = size;
@@ -13,5 +12,3 @@ class Queue extends Array {
     }
   }
 }
-
-module.exports = Queue;
