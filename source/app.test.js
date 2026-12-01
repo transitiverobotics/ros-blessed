@@ -8,6 +8,14 @@ const fakeROS = {
     {name: '/a/b', type: 'std_msgs/msg/String'},
     {name: '/rosout', type: 'rcl_interfaces/msg/Log'},
   ]}),
+  subscribed: [],
+  async subscribe(topic, callback) {
+    this.subscribed.push(topic);
+    this.callback = callback;
+    return {shutdown: () => {
+      this.subscribed = this.subscribed.filter(t => t != topic);
+    }};
+  },
 };
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 50));
@@ -35,6 +43,34 @@ describe('App', () => {
     stdin.write('\r'); // select /a/b
     await tick();
     assert.match(lastFrame(), /Topic: \/a\/b/);
+    unmount();
+  });
+
+  it('echoes the selected topic and unsubscribes on Esc', async () => {
+    await tick(); // let earlier tests finish unsubscribing
+    fakeROS.subscribed = [];
+    const {lastFrame, stdin, unmount} = render(<App ros={fakeROS} />);
+    stdin.write('1');
+    await tick();
+    stdin.write(RIGHT);
+    await tick();
+    stdin.write(DOWN);
+    await tick();
+    stdin.write('\r');
+    await tick();
+    assert.deepEqual(fakeROS.subscribed, ['/a/b']);
+    assert.match(lastFrame(), /Waiting for messages/);
+
+    fakeROS.callback({data: 'hello'}, 'std_msgs/msg/String', undefined);
+    await tick();
+    assert.match(lastFrame(), /Type: std_msgs\/msg\/String/);
+    assert.match(lastFrame(), /data: 'hello'/);
+    assert.doesNotMatch(lastFrame(), /KB\/s/); // no sizes on ROS 2
+
+    stdin.write('\u001B'); // back to the tree
+    await tick();
+    assert.deepEqual(fakeROS.subscribed, []);
+    assert.match(lastFrame(), /rosout/);
     unmount();
   });
 

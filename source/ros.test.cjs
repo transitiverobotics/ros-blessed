@@ -58,6 +58,10 @@ describe('ROS adapter on ROS 2', () => {
     assert.deepEqual(got, [{data: 'hi'}, 'std_msgs/msg/String', undefined, undefined]);
   });
 
+  it('rejects subscribing to a topic that is not published', async () => {
+    await assert.rejects(ros.subscribe('/nope', () => {}), /not found/);
+  });
+
   it('lists services', async () => {
     assert.deepEqual(await ros.getServices(), ['/talker/trigger']);
   });
