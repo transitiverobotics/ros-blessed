@@ -10,9 +10,9 @@ const loadWithFake = (fake) => {
     }
     return origLoad.call(this, request, ...args);
   };
-  delete require.cache[require.resolve('./ros.js')];
+  delete require.cache[require.resolve('./ros.cjs')];
   delete require.cache[require.resolve('tf-rosnodejs')];
-  const ROS = require('./ros.js');
+  const ROS = require('./ros.cjs');
   Module._load = origLoad;
   return ROS;
 };
