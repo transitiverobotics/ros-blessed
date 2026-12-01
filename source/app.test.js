@@ -13,6 +13,10 @@ const fakeROS = {
     {name, type: 'example_interfaces/srv/AddTwoInts', template: {a: 0, b: 0}} :
     {name, type: 'std_srvs/srv/Trigger', template: {}},
   callService: async () => ({success: true, message: 'hello'}),
+  getTFForest: () => ({map: {name: 'map', children: {
+    odom: {name: 'odom', children: {}}}}}),
+  getTF: () => ({translation: {x: 1, y: 2, z: 0},
+    rotation: {x: 0, y: 0, z: 0, w: 1}}),
   subscribed: [],
   async subscribe(topic, callback) {
     this.subscribed.push(topic);
@@ -99,11 +103,11 @@ describe('App', () => {
     unmount();
   });
 
-  it('shows a placeholder for screens not ported yet', async () => {
+  it('shows the TF tree', async () => {
     const {lastFrame, stdin, unmount} = render(<App ros={fakeROS} />);
     stdin.write('3');
     await tick();
-    assert.match(lastFrame(), /TF screen is not ported/);
+    assert.match(lastFrame(), /└── map/);
     unmount();
   });
 
@@ -139,6 +143,26 @@ describe('App', () => {
     stdin.write('\r');
     await tick();
     assert.match(lastFrame(), /call failed: timeout/);
+    unmount();
+  });
+
+  it('shows the transform between two picked frames', async () => {
+    const {lastFrame, stdin, unmount} = render(<App ros={fakeROS} />);
+    stdin.write('3');
+    await tick();
+    assert.match(lastFrame(), /    └── odom/);
+    stdin.write('\r'); // from: map
+    await tick();
+    assert.match(lastFrame(), /From: map/);
+    stdin.write(DOWN);
+    await tick();
+    stdin.write('\r'); // to: odom
+    await tick();
+    assert.match(lastFrame(), /map -> odom/);
+    assert.match(lastFrame(), /translation  x: 1.000  y: 2.000  z: 0.000/);
+    stdin.write('\u001B'); // back to the tree
+    await tick();
+    assert.match(lastFrame(), /Enter: pick the source frame/);
     unmount();
   });
 });

@@ -3,6 +3,7 @@ import { Box, Text, useInput, useApp } from 'ink';
 import Topics from './Topics.js';
 import Echo from './Echo.js';
 import { Services, ServiceCall } from './Services.js';
+import { TFTree, TFEcho } from './TF.js';
 
 const TABS = [
   {key: '1', name: 'topics'},
@@ -63,8 +64,12 @@ export default function App({ros}) {
   } else if (tab == 'services') {
     body = <Services ros={ros} onSelect={setDetail}
       onSearching={setSearching} />;
-  } else if (tab) {
-    body = <Text>The {tab} screen is not ported to Ink yet.</Text>;
+  } else if (tab == 'TF' && detail) {
+    body = <TFEcho key={`${detail.from} ${detail.to}`} ros={ros}
+      from={detail.from} to={detail.to} />;
+  } else if (tab == 'TF') {
+    body = <TFTree ros={ros} onSelect={setDetail}
+      onSearching={setSearching} />;
   } else {
     body = <Text>Select a tab (using number keys) to get started. q quits.</Text>;
   }
