@@ -19,9 +19,10 @@ import { useTerminalSize } from './terminal.js';
   - onKey(input, key, item): called for other keys
   - onSearching(bool): called when search mode starts or ends
   - reserved: rows used by the rest of the UI (tab bar, status line)
+  - active: false to ignore keys, e.g., while another input is open
 */
 export default function ScrollList({items, renderItem, getLabel, onSelect,
-  onKey, onSearching, reserved = 3}) {
+  onKey, onSearching, reserved = 3, active = true}) {
 
   const [cursor, setCursor] = useState(0);
   const [search, setSearchState] = useState(null); // null = not searching
@@ -74,7 +75,7 @@ export default function ScrollList({items, renderItem, getLabel, onSelect,
     else if (key.return) items[cursor] && onSelect?.(items[cursor]);
     else if (input == '/' && getLabel) setSearching('');
     else onKey?.(input, key, items[cursor]);
-  });
+  }, {isActive: active});
 
   // same as lineselect: scroll once the cursor gets close to the bottom
   const margin = Math.min(3, visibleRows - 1);

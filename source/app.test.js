@@ -12,7 +12,11 @@ const fakeROS = {
   getService: async (name) => name == '/add_two_ints' ?
     {name, type: 'example_interfaces/srv/AddTwoInts', template: {a: 0, b: 0}} :
     {name, type: 'std_srvs/srv/Trigger', template: {}},
-  callService: async () => ({success: true, message: 'hello'}),
+  callService: async (service, request) => {
+    fakeROS.lastCall = {name: service.name, request};
+    return {success: true, response: request.a !== undefined ?
+      {sum: request.a + request.b} : {message: 'hello'}};
+  },
   getTFForest: () => ({map: {name: 'map', children: {
     odom: {name: 'odom', children: {}}}}}),
   getTF: () => ({translation: {x: 1, y: 2, z: 0},
@@ -126,9 +130,70 @@ describe('App', () => {
     stdin.write('\u001B'); // back to the list
     await tick();
     assert.match(lastFrame(), /\/add_two_ints/);
-    stdin.write('\r'); // needs arguments
+    stdin.write('\r'); // needs arguments: shows the form
     await tick();
-    assert.match(lastFrame(), /not supported yet. Request: {"a":0,"b":0}/);
+    assert.match(lastFrame(), /a: 0/);
+    assert.match(lastFrame(), /b: 0/);
+    unmount();
+  });
+
+  it('fills in a request and calls the service with it', async () => {
+    const {lastFrame, stdin, unmount} = render(<App ros={fakeROS} />);
+    const type = async (...keys) => {
+      for (const k of keys) stdin.write(k);
+      await tick();
+    };
+    const BACKSPACE = '\u007F';
+    await type('2');
+    await type('\r'); // /add_two_ints
+    await type('\r'); // edit a
+    await type(BACKSPACE, 'x');
+    await type('\r');
+    assert.match(lastFrame(), /'x' is not a number/);
+    await type(BACKSPACE, '1', '2');
+    await type('\r');
+    assert.match(lastFrame(), /a: 12/);
+
+    await type(DOWN);
+    await type('\r'); // edit b
+    // 'q' goes into the field instead of quitting the app
+    await type(BACKSPACE, '3', 'q');
+    await type('\r');
+    assert.match(lastFrame(), /'3q' is not a number/);
+    await type(BACKSPACE, '0');
+    await type('\r');
+    assert.match(lastFrame(), /b: 30/);
+
+    await type('c');
+    assert.deepEqual(fakeROS.lastCall,
+      {name: '/add_two_ints', request: {a: 12, b: 30}});
+    assert.match(lastFrame(), /"sum": 42/);
+    unmount();
+  });
+
+  it('handles a field typed and saved in one burst', async () => {
+    const {lastFrame, stdin, unmount} = render(<App ros={fakeROS} />);
+    for (const k of ['2', '\r', '\r']) {
+      stdin.write(k);
+      await tick();
+    }
+    // like a paste: no re-render between the keys
+    for (const k of ['\u007F', '7', '\r', 'c']) stdin.write(k);
+    await tick();
+    assert.deepEqual(fakeROS.lastCall,
+      {name: '/add_two_ints', request: {a: 7, b: 0}});
+    assert.match(lastFrame(), /a: 7/);
+    unmount();
+  });
+
+  it('cancels editing a field with Esc, without leaving the form', async () => {
+    const {lastFrame, stdin, unmount} = render(<App ros={fakeROS} />);
+    for (const k of ['2', '\r', '\r', '9', '\u001B']) {
+      stdin.write(k);
+      await tick();
+    }
+    assert.match(lastFrame(), /a: 0/);
+    assert.match(lastFrame(), /Enter: edit field/);
     unmount();
   });
 

@@ -32,9 +32,15 @@ export default function App({ros}) {
   // A ref, not state, so keys typed right after '/' already see it.
   const searching = useRef(false);
   // Clear the flag only after the current key is handled: the Esc that
-  // ends a search must not also leave the screen or quit.
-  const setSearching = (value) => value ? searching.current = true :
-    setImmediate(() => searching.current = false);
+  // ends a search must not also leave the screen or quit. The token makes
+  // sure a clear doesn't undo a search or edit started in the meantime.
+  const searchToken = useRef(0);
+  const setSearching = (value) => {
+    const token = ++searchToken.current;
+    if (value) searching.current = true;
+    else setImmediate(() =>
+      token == searchToken.current && (searching.current = false));
+  };
   const {exit} = useApp();
 
   useInput((input, key) => {
@@ -61,7 +67,8 @@ export default function App({ros}) {
   } else if (tab == 'topics') {
     body = <Topics ros={ros} onSelect={setDetail} onSearching={setSearching} />;
   } else if (tab == 'services' && detail) {
-    body = <ServiceCall key={detail} ros={ros} name={detail} />;
+    body = <ServiceCall key={detail} ros={ros} name={detail}
+      onSearching={setSearching} />;
   } else if (tab == 'services') {
     body = <Services ros={ros} onSelect={setDetail}
       onSearching={setSearching} />;

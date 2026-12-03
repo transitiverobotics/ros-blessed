@@ -1,7 +1,9 @@
-import React, { useState, useEffect } from 'react';
-import { Box, Text } from 'ink';
+import React, { useState, useEffect, useRef } from 'react';
+import { Box, Text, useInput } from 'ink';
 import ScrollList from './ScrollList.js';
 import { log } from './utils.js';
+import { templateFields, setField, formatValue, parseValue, responseJSON }
+  from './form.js';
 
 const errorText = (err) => String(err?.message ?? err);
 
@@ -27,49 +29,147 @@ export function Services({ros, onSelect, onSearching}) {
     renderItem={(name, selected) => <Text inverse={selected}>{name}</Text>} />;
 }
 
-/** Calls a service that takes no arguments and shows the response.
-  Services with request fields need an input form, which the blessed
-  version did not have either; for those we show the request template. */
-export function ServiceCall({ros, name}) {
+/** Form to fill in a service request: ↑↓ pick a field, Enter edits it
+  (Enter saves, Esc cancels), c calls the service with the request. */
+function RequestForm({request, onChange, onCall, onSearching, busy}) {
+  const [editing, setEditingState] = useState(null); // {path, value, text, error}
+  // Keys can arrive faster than re-renders (pasting, fast typing), so the
+  // input handler reads the latest edit and request from refs.
+  const editRef = useRef(null);
+  const setEditing = (value) => {
+    editRef.current = value;
+    setEditingState(value);
+  };
+  const requestRef = useRef(request);
+  requestRef.current = request;
+  const fields = templateFields(request);
+
+  const stopEditing = () => {
+    setEditing(null);
+    onSearching?.(false);
+  };
+
+  // whether the field list is searching, so 'c' goes to the search there
+  const listSearching = useRef(false);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+
+  useInput((input, key) => {
+    const edit = editRef.current;
+    if (!edit) {
+      if (input == 'c' && !listSearching.current && !busyRef.current) {
+        onCall(requestRef.current);
+      }
+      return;
+    }
+    // the Enter that opened this field reaches us too: skip it
+    if (!edit.armed) return;
+    if (key.escape) {
+      stopEditing();
+    } else if (key.return) {
+      try {
+        const next = setField(requestRef.current, edit.path,
+          parseValue(edit.text, edit.value));
+        requestRef.current = next;
+        onChange(next);
+        stopEditing();
+      } catch (err) {
+        setEditing({...edit, error: err.message});
+      }
+    } else if (key.backspace || key.delete) {
+      setEditing({...edit, text: edit.text.slice(0, -1), error: null});
+    } else if (input && !key.ctrl && !key.meta) {
+      setEditing({...edit, text: edit.text + input, error: null});
+    }
+  });
+
+  return <Box flexDirection='column'>
+    <ScrollList items={fields} active={editing === null} reserved={8}
+      getLabel={field => field.path.join('.')}
+      onSearching={value => {
+        listSearching.current = value;
+        onSearching?.(value);
+      }}
+      renderItem={(field, selected) => <>
+        <Text inverse={selected}>{field.path.join('.')}</Text>
+        <Text color='gray'>: </Text>
+        <Text color='cyan'>{formatValue(field.value)}</Text>
+      </>}
+      onSelect={field => {
+        const edit = {path: field.path, value: field.value,
+          text: formatValue(field.value), error: null, armed: false};
+        setEditing(edit);
+        // take keys once the Enter that opened the field is handled
+        setImmediate(() => editRef.current == edit &&
+          setEditing({...edit, armed: true}));
+        onSearching?.(true); // typed keys go to the field, not the hotkeys
+      }}
+    />
+    {editing && <Text>
+      <Text color='yellow'>{editing.path.join('.')}: </Text>
+      {editing.text}<Text inverse> </Text>
+    </Text>}
+    {editing?.error && <Text color='red'>{editing.error}</Text>}
+    <Text color='gray'>
+      {editing ? 'Enter: save  Esc: cancel' :
+        'Enter: edit field  c: call  Esc: back'}
+    </Text>
+  </Box>;
+}
+
+/** Shows a service and calls it. A service without arguments is called
+  right away; for one with arguments the request template is shown as a
+  form to fill in first. */
+export function ServiceCall({ros, name, onSearching}) {
   const [state, setState] = useState({status: 'loading'});
+  const [request, setRequest] = useState(null);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
+  const set = (value) => mounted.current && setState(value);
+
+  const call = async (service, request) => {
+    set({status: 'calling', service});
+    try {
+      const result = await ros.callService(service, request);
+      if (!result || result.success === false) {
+        set({status: 'error', service,
+          error: `call failed: ${errorText(result?.error ?? 'no response')}`});
+      } else {
+        set({status: 'done', service, result});
+      }
+    } catch (err) {
+      log('failed to call service', name, err);
+      set({status: 'error', service, error: errorText(err)});
+    }
+  };
 
   useEffect(() => {
-    let mounted = true;
-    const set = (value) => mounted && setState(value);
     (async () => {
       const service = await ros.getService(name);
       if (!service) {
         set({status: 'error', error: `unable to get the type of ${name}`});
-      } else if (Object.keys(service.template ?? {}).length > 0) {
-        set({status: 'needsInput', service});
+      } else if (templateFields(service.template).length > 0) {
+        mounted.current && setRequest(service.template);
+        set({status: 'form', service});
       } else {
-        set({status: 'calling', service});
-        const result = await ros.callService(service);
-        if (!result || result.success === false) {
-          set({status: 'error', service,
-            error: `call failed: ${errorText(result?.error ?? 'no response')}`});
-        } else {
-          set({status: 'done', service, result});
-        }
+        await call(service, {});
       }
     })().catch(err => {
-      log('failed to call service', name, err);
+      log('failed to get service', name, err);
       set({status: 'error', error: errorText(err)});
     });
-    return () => { mounted = false; };
   }, [ros, name]);
 
   const {status, service, result, error} = state;
   return <Box flexDirection='column'>
     <Text color='#aaaa00'>Service: {name}  Type: {service?.type ?? '?'}</Text>
     {status == 'loading' && <Text>Getting service type..</Text>}
+    {request && service && <RequestForm request={request}
+      onChange={setRequest} onSearching={onSearching}
+      busy={status == 'calling'} onCall={req => call(service, req)} />}
     {status == 'calling' && <Text>Calling..</Text>}
     {status == 'error' && <Text color='red'>{error}</Text>}
-    {status == 'needsInput' && <Text>
-      Calling services with arguments is not supported yet. Request:{' '}
-      {JSON.stringify(service.template)}
-    </Text>}
-    {status == 'done' && <Text>{JSON.stringify(result, null, 2)}</Text>}
-    <Text color='gray'>Esc: back</Text>
+    {status == 'done' && <Text>{responseJSON(result)}</Text>}
+    {!request && <Text color='gray'>Esc: back</Text>}
   </Box>;
 }
