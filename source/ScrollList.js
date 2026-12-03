@@ -1,17 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Box, Text, useInput, useStdout } from 'ink';
-
-/** Number of terminal rows, updated on resize. */
-const useRows = () => {
-  const {stdout} = useStdout();
-  const [rows, setRows] = useState(stdout.rows || 24);
-  useEffect(() => {
-    const onResize = () => setRows(stdout.rows || 24);
-    stdout.on('resize', onResize);
-    return () => stdout.off('resize', onResize);
-  }, [stdout]);
-  return rows;
-};
+import { Box, Text, useInput } from 'ink';
+import { useTerminalSize } from './terminal.js';
 
 /** A keyboard-driven list that only renders the rows that fit on screen.
   Scrolling follows chfritz/lineselect: keep the cursor in view by
@@ -43,7 +32,7 @@ export default function ScrollList({items, renderItem, getLabel, onSelect,
     searchRef.current = value;
     setSearchState(value);
   };
-  const rows = useRows();
+  const {rows} = useTerminalSize();
   const visibleRows = Math.max(1, rows - reserved);
 
   // keep cursor valid when the list shrinks, e.g., after collapsing
