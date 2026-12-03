@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { Box, Text, useInput, useApp } from 'ink';
 import Topics from './Topics.js';
+import { useTerminalSize } from './terminal.js';
 import Echo from './Echo.js';
 import { Services, ServiceCall } from './Services.js';
 import { TFTree, TFEcho } from './TF.js';
@@ -74,7 +75,12 @@ export default function App({ros}) {
     body = <Text>Select a tab (using number keys) to get started. q quits.</Text>;
   }
 
-  return <Box flexDirection='column'>
+  // Fill the terminal, except the last row: when the output is as tall as
+  // the terminal, Ink clears and redraws all of it on every render, which
+  // flickers.
+  const {rows, columns} = useTerminalSize();
+  return <Box flexDirection='column' height={Math.max(1, rows - 1)}
+    width={columns} overflow='hidden'>
     <TabBar active={tab} />
     {body}
   </Box>;

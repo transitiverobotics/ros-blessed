@@ -165,4 +165,12 @@ describe('App', () => {
     assert.match(lastFrame(), /Enter: pick the source frame/);
     unmount();
   });
+
+  it('fills the terminal', async () => {
+    const {lastFrame, unmount} = render(<App ros={fakeROS} />);
+    await tick();
+    // ink-testing-library's stdout has 100 columns; rows default to 24
+    assert.equal(lastFrame().split('\n').length, 23);
+    unmount();
+  });
 });

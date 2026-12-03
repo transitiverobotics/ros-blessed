@@ -31,13 +31,13 @@ class ROS {
     }
     this.version = this.ros.rosVersion;
 
-    this.ros.init().then(() => {
+    this.ros.init().catch(error => {
+      log('failed to initialize ROS', error);
+      // thrown, not printed, so it shows after the UI restored the terminal
+      throw new Error(`Failed to connect to ROS ${this.version}: ${error.message}`);
+    }).then(() => {
       this.initTF();
       cb();
-    }).catch(error => {
-      log('failed to initialize ROS', error);
-      console.error(`Failed to connect to ROS ${this.version}:`, error.message);
-      process.exit(1);
     });
   }
 
