@@ -1,4 +1,7 @@
 import assert from 'assert';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import React from 'react';
 import { render } from 'ink-testing-library';
 import App from './app.js';
@@ -12,11 +15,7 @@ const fakeROS = {
   getService: async (name) => name == '/add_two_ints' ?
     {name, type: 'example_interfaces/srv/AddTwoInts', template: {a: 0, b: 0}} :
     {name, type: 'std_srvs/srv/Trigger', template: {}},
-  callService: async (service, request) => {
-    fakeROS.lastCall = {name: service.name, request};
-    return {success: true, response: request.a !== undefined ?
-      {sum: request.a + request.b} : {message: 'hello'}};
-  },
+  callService: async () => ({success: true, message: 'hello'}),
   getTFForest: () => ({map: {name: 'map', children: {
     odom: {name: 'odom', children: {}}}}}),
   getTF: () => ({translation: {x: 1, y: 2, z: 0},
@@ -130,87 +129,63 @@ describe('App', () => {
     stdin.write('\u001B'); // back to the list
     await tick();
     assert.match(lastFrame(), /\/add_two_ints/);
-    stdin.write('\r'); // needs arguments: shows the form
+    stdin.write('\r'); // needs arguments: shows the request
     await tick();
-    assert.match(lastFrame(), /a: 0/);
-    assert.match(lastFrame(), /b: 0/);
+    assert.match(lastFrame(), /"a": 0,\s+"b": 0/);
+    assert.match(lastFrame(), /e: edit request  c: call/);
     unmount();
   });
 
-  it('fills in a request and calls the service with it', async () => {
-    const {lastFrame, stdin, unmount} = render(<App ros={fakeROS} />);
-    const type = async (...keys) => {
-      for (const k of keys) stdin.write(k);
+  it('edits the request in $EDITOR and calls the service with it', async () => {
+    let called;
+    const ros = {...fakeROS, callService: async (service, request) => {
+      called = request;
+      return {success: true, response: {sum: request.a + request.b}};
+    }};
+    // an "editor" that sets a to 2 and b to 40
+    const editor = path.join(os.tmpdir(), 'ros-blessed-test-editor.cjs');
+    fs.writeFileSync(editor, `require('fs').writeFileSync(process.argv[2],
+      '{"a": 2, "b": 40}')`);
+    const saved = {EDITOR: process.env.EDITOR, VISUAL: process.env.VISUAL};
+    process.env.EDITOR = `node ${editor}`;
+    delete process.env.VISUAL;
+    try {
+      const {lastFrame, stdin, unmount} = render(<App ros={ros} />);
+      for (const key of ['2', '\r', 'e']) {
+        stdin.write(key);
+        await tick();
+      }
+      assert.match(lastFrame(), /"a": 2, "b": 40/);
+      stdin.write('c');
       await tick();
-    };
-    const BACKSPACE = '\u007F';
-    await type('2');
-    await type('\r'); // /add_two_ints
-    await type('\r'); // edit a
-    await type(BACKSPACE, 'x');
-    await type('\r');
-    assert.match(lastFrame(), /x is not valid JSON/);
-    await type(BACKSPACE, '1', '2');
-    await type('\r');
-    assert.match(lastFrame(), /a: 12/);
-
-    await type(DOWN);
-    await type('\r'); // edit b
-    // 'q' goes into the field instead of quitting the app
-    await type(BACKSPACE, '3', 'q');
-    await type('\r');
-    assert.match(lastFrame(), /3q is not valid JSON/);
-    await type(BACKSPACE, '0');
-    await type('\r');
-    assert.match(lastFrame(), /b: 30/);
-
-    await type('c');
-    assert.deepEqual(fakeROS.lastCall,
-      {name: '/add_two_ints', request: {a: 12, b: 30}});
-    assert.match(lastFrame(), /"sum": 42/);
-    unmount();
+      assert.deepEqual(called, {a: 2, b: 40});
+      assert.match(lastFrame(), /"sum": 42/);
+      unmount();
+    } finally {
+      Object.assign(process.env, saved);
+      if (saved.VISUAL === undefined) delete process.env.VISUAL;
+      if (saved.EDITOR === undefined) delete process.env.EDITOR;
+    }
   });
 
-  it('handles a field typed and saved in one burst', async () => {
-    const {lastFrame, stdin, unmount} = render(<App ros={fakeROS} />);
-    for (const k of ['2', '\r', '\r']) {
-      stdin.write(k);
-      await tick();
+  it('shows invalid JSON from the editor as an error', async () => {
+    const editor = path.join(os.tmpdir(), 'ros-blessed-test-editor2.cjs');
+    fs.writeFileSync(editor,
+      `require('fs').writeFileSync(process.argv[2], '{"a": ')`);
+    const saved = process.env.EDITOR;
+    process.env.EDITOR = `node ${editor}`;
+    try {
+      const {lastFrame, stdin, unmount} = render(<App ros={fakeROS} />);
+      for (const key of ['2', '\r', 'e']) {
+        stdin.write(key);
+        await tick();
+      }
+      assert.match(lastFrame(), /JSON/);
+      unmount();
+    } finally {
+      saved === undefined ? delete process.env.EDITOR :
+        process.env.EDITOR = saved;
     }
-    // like a paste: no re-render between the keys
-    for (const k of ['\u007F', '7', '\r', 'c']) stdin.write(k);
-    await tick();
-    assert.deepEqual(fakeROS.lastCall,
-      {name: '/add_two_ints', request: {a: 7, b: 0}});
-    assert.match(lastFrame(), /a: 7/);
-    unmount();
-  });
-
-  it('moves the cursor within a value', async () => {
-    const {lastFrame, stdin, unmount} = render(<App ros={fakeROS} />);
-    const HOME = '\u001B[H';
-    for (const k of ['2', '\r', '\r']) { // edit a, which is 0
-      stdin.write(k);
-      await tick();
-    }
-    for (const k of [HOME, '1', '\r', 'c']) {
-      stdin.write(k);
-      await tick();
-    }
-    assert.match(lastFrame(), /a: 10/);
-    assert.deepEqual(fakeROS.lastCall.request, {a: 10, b: 0});
-    unmount();
-  });
-
-  it('cancels editing a field with Esc, without leaving the form', async () => {
-    const {lastFrame, stdin, unmount} = render(<App ros={fakeROS} />);
-    for (const k of ['2', '\r', '\r', '9', '\u001B']) {
-      stdin.write(k);
-      await tick();
-    }
-    assert.match(lastFrame(), /a: 0/);
-    assert.match(lastFrame(), /Enter: edit field/);
-    unmount();
   });
 
   it('shows a failed service call as an error', async () => {

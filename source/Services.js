@@ -1,11 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Box, Text, useInput } from 'ink';
+import { Box, Text, useInput, useStdout } from 'ink';
+import { edit } from '@inquirer/external-editor';
 import ScrollList from './ScrollList.js';
 import { log } from './utils.js';
-import { templateFields, setField, formatValue, parseValue, editLine,
-  plainTemplate,
-  responseJSON }
-  from './form.js';
+import { outsideFullScreen } from './terminal.js';
 
 const errorText = (err) => String(err?.message ?? err);
 
@@ -31,120 +29,21 @@ export function Services({ros, onSelect, onSearching}) {
     renderItem={(name, selected) => <Text inverse={selected}>{name}</Text>} />;
 }
 
-/** Form to fill in a service request: ↑↓ pick a field, Enter edits it
-  (Enter saves, Esc cancels), c calls the service with the request. */
-function RequestForm({request, onChange, onCall, onSearching, busy}) {
-  const [editing, setEditingState] = useState(null); // {path, value, text, error}
-  // Keys can arrive faster than re-renders (pasting, fast typing), so the
-  // input handler reads the latest edit and request from refs.
-  const editRef = useRef(null);
-  const setEditing = (value) => {
-    editRef.current = value;
-    setEditingState(value);
-  };
-  const requestRef = useRef(request);
-  requestRef.current = request;
-  const fields = templateFields(request);
+/** JSON for requests and responses. ROS 2 gives typed arrays (uint8[] as
+  Uint8Array, etc.), which would otherwise show as {"0": 1}, and may give
+  BigInts for 64-bit integers, which JSON.stringify can't handle. */
+export const toJSON = (value) => JSON.stringify(value, (_key, v) =>
+  ArrayBuffer.isView(v) ? Array.from(v) :
+  typeof v == 'bigint' ? Number(v) : v, 2);
 
-  const stopEditing = () => {
-    setEditing(null);
-    onSearching?.(false);
-  };
-
-  // whether the field list is searching, so 'c' goes to the search there
-  const listSearching = useRef(false);
-  const busyRef = useRef(busy);
-  busyRef.current = busy;
-
-  // set while the key that saved a field is handled, so the list doesn't
-  // take that same Enter as "edit this field" again
-  const justSaved = useRef(false);
-
-  const save = (edit) => {
-    try {
-      const next = setField(requestRef.current, edit.path,
-        parseValue(edit.text, edit.value));
-      requestRef.current = next;
-      onChange(next);
-      stopEditing();
-      justSaved.current = true;
-      setImmediate(() => { justSaved.current = false; });
-    } catch (err) {
-      setEditing({...edit, error: err.message});
-    }
-  };
-
-  useInput((input, key) => {
-    const edit = editRef.current;
-    if (!edit) {
-      if (input == 'c' && !listSearching.current && !busyRef.current) {
-        onCall(requestRef.current);
-      }
-      return;
-    }
-    // The Enter that opened this field may reach us too (depending on the
-    // order of the input handlers): skip that one Enter.
-    if (!edit.armed) {
-      edit.armed = true;
-      if (key.return) return;
-    }
-    if (key.escape) {
-      stopEditing();
-    } else if (key.return) {
-      save(edit);
-    } else if (input.includes('\r') && !key.ctrl && !key.meta) {
-      // fast typing: text and Enter arrived together, e.g. "abc\r"
-      const typed = editLine(edit, input.slice(0, input.indexOf('\r')), {});
-      save({...edit, ...typed});
-    } else {
-      const next = editLine(edit, input, key);
-      if (next) setEditing({...edit, ...next, error: null});
-    }
-  });
-
-  return <Box flexDirection='column'>
-    <ScrollList items={fields} reserved={8}
-      active={() => !editRef.current && !justSaved.current}
-      getLabel={field => field.path.join('.')}
-      onSearching={value => {
-        listSearching.current = value;
-        onSearching?.(value);
-      }}
-      renderItem={(field, selected) => <>
-        <Text inverse={selected}>{field.path.join('.')}</Text>
-        <Text color='gray'>: </Text>
-        <Text color='cyan'>{formatValue(field.value)}</Text>
-      </>}
-      onSelect={field => {
-        const text = formatValue(field.value);
-        const edit = {path: field.path, value: field.value, text,
-          cursor: text.length, error: null, armed: false};
-        setEditing(edit);
-        // after this key, all keys are for the field
-        setImmediate(() => { edit.armed = true; });
-        onSearching?.(true); // typed keys go to the field, not the hotkeys
-      }}
-    />
-    {editing && <Text>
-      <Text color='yellow'>{editing.path.join('.')}: </Text>
-      {editing.text.slice(0, editing.cursor)}
-      <Text inverse>{editing.text[editing.cursor] ?? ' '}</Text>
-      {editing.text.slice(editing.cursor + 1)}
-    </Text>}
-    {editing?.error && <Text color='red'>{editing.error}</Text>}
-    <Text color='gray'>
-      {editing ? '←→ Home/End: move  Enter: save  Esc: cancel' :
-        'Enter: edit field  c: call  Esc: back'}
-    </Text>
-  </Box>;
-}
-
-/** Shows a service and calls it. A service without arguments is called
-  right away; for one with arguments the request template is shown as a
-  form to fill in first. */
-export function ServiceCall({ros, name, onSearching}) {
+/** Calls a service. One without arguments is called right away. For one
+  with arguments, the request template is shown as JSON: e edits it in
+  $EDITOR, c calls the service with it. */
+export function ServiceCall({ros, name}) {
   const [state, setState] = useState({status: 'loading'});
-  const [request, setRequest] = useState(null);
+  const [request, setRequest] = useState(null); // JSON text, when needed
+  const [inputError, setInputError] = useState(null);
+  const {write} = useStdout();
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
   const set = (value) => mounted.current && setState(value);
@@ -170,11 +69,11 @@ export function ServiceCall({ros, name, onSearching}) {
       const service = await ros.getService(name);
       if (!service) {
         set({status: 'error', error: `unable to get the type of ${name}`});
-      } else if (templateFields(plainTemplate(service.template)).length > 0) {
-        mounted.current && setRequest(plainTemplate(service.template));
-        set({status: 'form', service});
+      } else if (Object.keys(service.template ?? {}).length > 0) {
+        mounted.current && setRequest(toJSON(service.template));
+        set({status: 'ready', service});
       } else {
-        await call(service, {});
+        await call(service);
       }
     })().catch(err => {
       log('failed to get service', name, err);
@@ -182,16 +81,42 @@ export function ServiceCall({ros, name, onSearching}) {
     });
   }, [ros, name]);
 
+  useInput(input => {
+    if (state.status == 'calling') return;
+    if (input == 'e') {
+      try {
+        const edited = outsideFullScreen(() =>
+          edit(request + '\n', {prefix: 'request-', postfix: '.json'}));
+        setRequest(edited.trim());
+        JSON.parse(edited);
+        setInputError(null);
+      } catch (err) {
+        setInputError(errorText(err));
+      } finally {
+        write(''); // the editor used the screen: redraw
+      }
+    } else if (input == 'c') {
+      try {
+        call(state.service, JSON.parse(request));
+      } catch (err) {
+        setInputError(errorText(err));
+      }
+    }
+  }, {isActive: request !== null});
+
   const {status, service, result, error} = state;
   return <Box flexDirection='column'>
     <Text color='#aaaa00'>Service: {name}  Type: {service?.type ?? '?'}</Text>
     {status == 'loading' && <Text>Getting service type..</Text>}
-    {request && service && <RequestForm request={request}
-      onChange={setRequest} onSearching={onSearching}
-      busy={status == 'calling'} onCall={req => call(service, req)} />}
+    {request !== null && <>
+      <Text>{request}</Text>
+      {inputError && <Text color='red'>{inputError}</Text>}
+    </>}
     {status == 'calling' && <Text>Calling..</Text>}
     {status == 'error' && <Text color='red'>{error}</Text>}
-    {status == 'done' && <Text>{responseJSON(result)}</Text>}
-    {!request && <Text color='gray'>Esc: back</Text>}
+    {status == 'done' && <Text>{toJSON(result)}</Text>}
+    <Text color='gray'>
+      {request !== null && 'e: edit request  c: call  '}Esc: back
+    </Text>
   </Box>;
 }
