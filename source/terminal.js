@@ -48,19 +48,3 @@ export const enterFullScreen = (stdout = process.stdout, proc = process) => {
   proc.on('unhandledRejection', onError);
   return leave;
 };
-
-/** Run fn (e.g., an external editor) on the normal screen with the
-  terminal in normal (cooked) mode, then return to the alternate screen.
-  The UI redraws on its next render. */
-export const outsideFullScreen = (fn, stdout = process.stdout,
-  stdin = process.stdin) => {
-  if (!stdout.isTTY) return fn();
-  stdout.write(SHOW_CURSOR + LEAVE_ALT_SCREEN);
-  stdin.setRawMode?.(false);
-  try {
-    return fn();
-  } finally {
-    stdin.setRawMode?.(true);
-    stdout.write(ENTER_ALT_SCREEN);
-  }
-};

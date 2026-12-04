@@ -61,7 +61,8 @@ export default function App({ros}) {
   } else if (tab == 'topics') {
     body = <Topics ros={ros} onSelect={setDetail} onSearching={setSearching} />;
   } else if (tab == 'services' && detail) {
-    body = <ServiceCall key={detail} ros={ros} name={detail} />;
+    body = <ServiceCall key={detail} ros={ros} name={detail}
+      onSearching={setSearching} onBack={() => setDetail(null)} />;
   } else if (tab == 'services') {
     body = <Services ros={ros} onSelect={setDetail}
       onSearching={setSearching} />;

@@ -1,9 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Box, Text, useInput, useStdout } from 'ink';
-import { edit } from '@inquirer/external-editor';
+import { Box, Text, useInput } from 'ink';
+import { ControlledMultilineInput } from 'ink-multiline-input';
 import ScrollList from './ScrollList.js';
 import { log } from './utils.js';
-import { outsideFullScreen } from './terminal.js';
 
 const errorText = (err) => String(err?.message ?? err);
 
@@ -37,13 +36,13 @@ export const toJSON = (value) => JSON.stringify(value, (_key, v) =>
   typeof v == 'bigint' ? Number(v) : v, 2);
 
 /** Calls a service. One without arguments is called right away. For one
-  with arguments, the request template is shown as JSON: e edits it in
-  $EDITOR, c calls the service with it. */
-export function ServiceCall({ros, name}) {
+  with arguments, the request is shown as JSON in an editor (like in ROS
+  Tool): Ctrl-S calls the service with it, and the editor stays open so you
+  can change values and call again. */
+export function ServiceCall({ros, name, onSearching, onBack}) {
   const [state, setState] = useState({status: 'loading'});
   const [request, setRequest] = useState(null); // JSON text, when needed
   const [inputError, setInputError] = useState(null);
-  const {write} = useStdout();
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
   const set = (value) => mounted.current && setState(value);
@@ -81,42 +80,122 @@ export function ServiceCall({ros, name}) {
     });
   }, [ros, name]);
 
-  useInput(input => {
-    if (state.status == 'calling') return;
-    if (input == 'e') {
-      try {
-        const edited = outsideFullScreen(() =>
-          edit(request + '\n', {prefix: 'request-', postfix: '.json'}));
-        setRequest(edited.trim());
-        JSON.parse(edited);
-        setInputError(null);
-      } catch (err) {
-        setInputError(errorText(err));
-      } finally {
-        write(''); // the editor used the screen: redraw
+  // While the editor is open, typed keys are text, not the app's hotkeys.
+  const editing = request !== null;
+  useEffect(() => {
+    if (!editing) return;
+    onSearching?.(true);
+    return () => onSearching?.(false);
+  }, [editing]);
+
+  // The text and cursor are kept in a ref, and keys update it directly:
+  // ink-multiline-input's own key handling keeps the cursor in state and
+  // lost cursor moves in our full-screen layout, so we only use its display
+  // component. Keys can arrive before a re-render, as in ScrollList.
+  const editor = useRef({text: '', cursor: 0});
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    if (request !== null && editor.current.text == '') {
+      editor.current = {text: request, cursor: request.length};
+      redraw(n => n + 1);
+    }
+  }, [request]);
+
+  const inFlight = useRef(false);
+  const callWithText = async () => {
+    if (inFlight.current) return;
+    let request;
+    try {
+      request = JSON.parse(editor.current.text);
+      setInputError(null);
+    } catch (err) {
+      setInputError(`invalid JSON: ${errorText(err)}`);
+      return;
+    }
+    inFlight.current = true;
+    try {
+      await call(state.service, request);
+    } finally {
+      inFlight.current = false;
+    }
+  };
+
+  /** Apply one key to {text, cursor}; null when it doesn't edit. */
+  const editKey = ({text, cursor}, input, key) => {
+    const lineStart = cursor == 0 ? 0 : text.lastIndexOf('\n', cursor - 1) + 1;
+    const column = cursor - lineStart;
+    if (key.leftArrow) return {text, cursor: Math.max(0, cursor - 1)};
+    if (key.rightArrow) {
+      return {text, cursor: Math.min(text.length, cursor + 1)};
+    }
+    if (key.upArrow) {
+      if (lineStart == 0) return null;
+      const prevStart = text.lastIndexOf('\n', lineStart - 2) + 1;
+      return {text, cursor: Math.min(prevStart + column, lineStart - 1)};
+    }
+    if (key.downArrow) {
+      const lineEnd = text.indexOf('\n', cursor);
+      if (lineEnd < 0) return null;
+      const nextEnd = text.indexOf('\n', lineEnd + 1);
+      return {text, cursor: Math.min(lineEnd + 1 + column,
+        nextEnd < 0 ? text.length : nextEnd)};
+    }
+    if (key.backspace || key.delete) {
+      return cursor == 0 ? null : {
+        text: text.slice(0, cursor - 1) + text.slice(cursor),
+        cursor: cursor - 1,
+      };
+    }
+    if (key.return) input = '\n';
+    if (!input || key.ctrl || key.meta) return null;
+    return {text: text.slice(0, cursor) + input + text.slice(cursor),
+      cursor: cursor + input.length};
+  };
+
+  useInput((input, key) => {
+    if (key.escape) {
+      onBack?.();
+    } else if (key.ctrl && input == 's') {
+      callWithText();
+    } else if (input.length > 1 && !key.ctrl && !key.meta) {
+      // Keys typed quickly or pasted can arrive together, e.g. "\x7f2" for
+      // Backspace and 2: apply them one character at a time.
+      for (const char of input.replace(/\r\n/g, '\r')) {
+        if (char == '\x13') {
+          callWithText();
+        } else {
+          const special = {'\x7f': {backspace: true}, '\b': {backspace: true},
+            '\r': {return: true}, '\n': {return: true}}[char];
+          if (special || char >= ' ') {
+            editor.current = editKey(editor.current, special ? '' : char,
+              special ?? {}) ?? editor.current;
+          }
+        }
       }
-    } else if (input == 'c') {
-      try {
-        call(state.service, JSON.parse(request));
-      } catch (err) {
-        setInputError(errorText(err));
+      redraw(n => n + 1);
+    } else {
+      const next = editKey(editor.current, input, key);
+      if (next) {
+        editor.current = next;
+        redraw(n => n + 1);
       }
     }
-  }, {isActive: request !== null});
+  }, {isActive: editing});
 
   const {status, service, result, error} = state;
   return <Box flexDirection='column'>
     <Text color='#aaaa00'>Service: {name}  Type: {service?.type ?? '?'}</Text>
     {status == 'loading' && <Text>Getting service type..</Text>}
-    {request !== null && <>
-      <Text>{request}</Text>
+    {editing && <>
+      <ControlledMultilineInput value={editor.current.text}
+        cursorIndex={editor.current.cursor} rows={1} maxRows={15} />
       {inputError && <Text color='red'>{inputError}</Text>}
     </>}
     {status == 'calling' && <Text>Calling..</Text>}
     {status == 'error' && <Text color='red'>{error}</Text>}
     {status == 'done' && <Text>{toJSON(result)}</Text>}
     <Text color='gray'>
-      {request !== null && 'e: edit request  c: call  '}Esc: back
+      {editing && 'Ctrl-S: call  '}Esc: back
     </Text>
   </Box>;
 }
