@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Box, Text, useInput, useStdin } from 'ink';
+import { Box, Text, useInput } from 'ink';
+import { TextArea } from 'react-ink-textarea';
 import ScrollList from './ScrollList.js';
 import { log } from './utils.js';
 
@@ -87,34 +88,40 @@ export function ServiceCall({ros, name, onSearching, onBack}) {
     return () => onSearching?.(false);
   }, [editing]);
 
-  // The text and cursor are kept in a ref, and keys update it directly:
-  // keys can arrive before a re-render, as in ScrollList.
-  const editor = useRef({text: '', cursor: 0});
-  const [, redraw] = useState(0);
+  // The text is controlled here, so Ctrl-S sees the latest edit (also kept
+  // in a ref, as keys can arrive before a re-render); the TextArea keeps
+  // the cursor and handles the editing keys.
+  const [text, setText] = useState(null);
+  const textRef = useRef('');
+  const changeText = (value) => {
+    textRef.current = value;
+    setText(value);
+  };
   useEffect(() => {
-    if (request !== null && editor.current.text == '') {
-      editor.current = {text: request, cursor: request.length};
-      redraw(n => n + 1);
-    }
+    request !== null && text === null && changeText(request);
   }, [request]);
+  const textArea = useRef(null);
+  const cursorPos = useRef([0, 0]);
 
-  // Ink reports both Backspace (\x7f) and Delete (\x1b[3~) as key.delete,
-  // so look at the raw input to tell them apart. Registered before
-  // useInput's listener, so it sees each chunk first.
-  const {internal_eventEmitter: stdinEvents} = useStdin();
-  const lastRaw = useRef('');
-  useEffect(() => {
-    const onRaw = (data) => lastRaw.current = String(data);
-    stdinEvents?.on('input', onRaw);
-    return () => stdinEvents?.off('input', onRaw);
-  }, [stdinEvents]);
+  /** Delete the character under the cursor. TextArea treats the Delete key
+   * like Backspace. */
+  const deleteForward = () => {
+    const [line, column] = cursorPos.current;
+    const lines = textRef.current.split('\n');
+    const index = lines.slice(0, line).reduce((n, l) => n + l.length + 1, 0)
+      + column;
+    if (index < textRef.current.length) {
+      changeText(textRef.current.slice(0, index) +
+        textRef.current.slice(index + 1));
+    }
+  };
 
   const inFlight = useRef(false);
   const callWithText = async () => {
     if (inFlight.current) return;
     let request;
     try {
-      request = JSON.parse(editor.current.text);
+      request = JSON.parse(textRef.current);
       setInputError(null);
     } catch (err) {
       setInputError(`invalid JSON: ${errorText(err)}`);
@@ -128,77 +135,13 @@ export function ServiceCall({ros, name, onSearching, onBack}) {
     }
   };
 
-  /** Apply one key to {text, cursor}; null when it doesn't edit. */
-  const editKey = ({text, cursor}, input, key) => {
-    const lineStart = cursor == 0 ? 0 : text.lastIndexOf('\n', cursor - 1) + 1;
-    const column = cursor - lineStart;
-    if (key.leftArrow) return {text, cursor: Math.max(0, cursor - 1)};
-    if (key.rightArrow) {
-      return {text, cursor: Math.min(text.length, cursor + 1)};
-    }
-    if (key.upArrow) {
-      if (lineStart == 0) return null;
-      const prevStart = text.lastIndexOf('\n', lineStart - 2) + 1;
-      return {text, cursor: Math.min(prevStart + column, lineStart - 1)};
-    }
-    if (key.downArrow) {
-      const lineEnd = text.indexOf('\n', cursor);
-      if (lineEnd < 0) return null;
-      const nextEnd = text.indexOf('\n', lineEnd + 1);
-      return {text, cursor: Math.min(lineEnd + 1 + column,
-        nextEnd < 0 ? text.length : nextEnd)};
-    }
-    if (key.forwardDelete) {
-      return cursor == text.length ? null : {
-        text: text.slice(0, cursor) + text.slice(cursor + 1), cursor};
-    }
-    if (key.home || (key.ctrl && input == 'a')) {
-      return {text, cursor: lineStart};
-    }
-    if (key.end || (key.ctrl && input == 'e')) {
-      const lineEnd = text.indexOf('\n', cursor);
-      return {text, cursor: lineEnd < 0 ? text.length : lineEnd};
-    }
-    if (key.backspace || key.delete) {
-      return cursor == 0 ? null : {
-        text: text.slice(0, cursor - 1) + text.slice(cursor),
-        cursor: cursor - 1,
-      };
-    }
-    if (key.return) input = '\n';
-    if (!input || key.ctrl || key.meta) return null;
-    return {text: text.slice(0, cursor) + input + text.slice(cursor),
-      cursor: cursor + input.length};
-  };
-
   useInput((input, key) => {
     if (key.escape) {
       onBack?.();
     } else if (key.ctrl && input == 's') {
       callWithText();
-    } else if (input.length > 1 && !key.ctrl && !key.meta) {
-      // Keys typed quickly or pasted can arrive together, e.g. "\x7f2" for
-      // Backspace and 2: apply them one character at a time.
-      for (const char of input.replace(/\r\n/g, '\r')) {
-        if (char == '\x13') {
-          callWithText();
-        } else {
-          const special = {'\x7f': {backspace: true}, '\b': {backspace: true},
-            '\r': {return: true}, '\n': {return: true}}[char];
-          if (special || char >= ' ') {
-            editor.current = editKey(editor.current, special ? '' : char,
-              special ?? {}) ?? editor.current;
-          }
-        }
-      }
-      redraw(n => n + 1);
-    } else {
-      const forwardDelete = key.delete && lastRaw.current.startsWith('\x1b[3');
-      const next = editKey(editor.current, input, {...key, forwardDelete});
-      if (next) {
-        editor.current = next;
-        redraw(n => n + 1);
-      }
+    } else if (key.delete) {
+      deleteForward();
     }
   }, {isActive: editing});
 
@@ -207,8 +150,11 @@ export function ServiceCall({ros, name, onSearching, onBack}) {
     <Text color='#aaaa00'>Service: {name}  Type: {service?.type ?? '?'}</Text>
     {status == 'loading' && <Text>Getting service type..</Text>}
     {editing && <>
-      <Editor text={editor.current.text} cursor={editor.current.cursor}
-        rows={15} />
+      <TextArea ref={textArea} focus value={text ?? ''} onChange={changeText}
+        onCursorChange={pos => cursorPos.current = pos}
+        onSubmit={() => textArea.current?.insert('\n')}
+        keybindings={{Delete: false}} viewportLines={15}
+        disableCursorBlink />
       {inputError && <Text color='red'>{inputError}</Text>}
     </>}
     {status == 'calling' && <Text>Calling..</Text>}
@@ -220,24 +166,3 @@ export function ServiceCall({ros, name, onSearching, onBack}) {
   </Box>;
 }
 
-/** Multi-line text with a block cursor on the character at `cursor` (on a
- * space at the end of a line), scrolled to keep the cursor in view. */
-function Editor({text, cursor, rows}) {
-  const lines = text.split('\n');
-  let row = 0, column = cursor;
-  while (column > lines[row].length) {
-    column -= lines[row].length + 1;
-    row++;
-  }
-  const top = Math.max(0, Math.min(row - rows + 1, lines.length - rows));
-  return <Box flexDirection='column' flexShrink={0}>
-    {lines.slice(top, top + rows).map((line, i) => i + top != row ?
-      <Text key={i}>{line || ' '}</Text> :
-      <Text key={i}>
-        {line.slice(0, column)}
-        <Text inverse>{line[column] ?? ' '}</Text>
-        {line.slice(column + 1)}
-      </Text>
-    )}
-  </Box>;
-}
