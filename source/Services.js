@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Box, Text, useInput } from 'ink';
-import { ControlledMultilineInput } from 'ink-multiline-input';
+import { Box, Text, useInput, useStdin } from 'ink';
 import ScrollList from './ScrollList.js';
 import { log } from './utils.js';
 
@@ -89,9 +88,7 @@ export function ServiceCall({ros, name, onSearching, onBack}) {
   }, [editing]);
 
   // The text and cursor are kept in a ref, and keys update it directly:
-  // ink-multiline-input's own key handling keeps the cursor in state and
-  // lost cursor moves in our full-screen layout, so we only use its display
-  // component. Keys can arrive before a re-render, as in ScrollList.
+  // keys can arrive before a re-render, as in ScrollList.
   const editor = useRef({text: '', cursor: 0});
   const [, redraw] = useState(0);
   useEffect(() => {
@@ -100,6 +97,17 @@ export function ServiceCall({ros, name, onSearching, onBack}) {
       redraw(n => n + 1);
     }
   }, [request]);
+
+  // Ink reports both Backspace (\x7f) and Delete (\x1b[3~) as key.delete,
+  // so look at the raw input to tell them apart. Registered before
+  // useInput's listener, so it sees each chunk first.
+  const {internal_eventEmitter: stdinEvents} = useStdin();
+  const lastRaw = useRef('');
+  useEffect(() => {
+    const onRaw = (data) => lastRaw.current = String(data);
+    stdinEvents?.on('input', onRaw);
+    return () => stdinEvents?.off('input', onRaw);
+  }, [stdinEvents]);
 
   const inFlight = useRef(false);
   const callWithText = async () => {
@@ -140,6 +148,17 @@ export function ServiceCall({ros, name, onSearching, onBack}) {
       return {text, cursor: Math.min(lineEnd + 1 + column,
         nextEnd < 0 ? text.length : nextEnd)};
     }
+    if (key.forwardDelete) {
+      return cursor == text.length ? null : {
+        text: text.slice(0, cursor) + text.slice(cursor + 1), cursor};
+    }
+    if (key.home || (key.ctrl && input == 'a')) {
+      return {text, cursor: lineStart};
+    }
+    if (key.end || (key.ctrl && input == 'e')) {
+      const lineEnd = text.indexOf('\n', cursor);
+      return {text, cursor: lineEnd < 0 ? text.length : lineEnd};
+    }
     if (key.backspace || key.delete) {
       return cursor == 0 ? null : {
         text: text.slice(0, cursor - 1) + text.slice(cursor),
@@ -174,7 +193,8 @@ export function ServiceCall({ros, name, onSearching, onBack}) {
       }
       redraw(n => n + 1);
     } else {
-      const next = editKey(editor.current, input, key);
+      const forwardDelete = key.delete && lastRaw.current.startsWith('\x1b[3');
+      const next = editKey(editor.current, input, {...key, forwardDelete});
       if (next) {
         editor.current = next;
         redraw(n => n + 1);
@@ -187,8 +207,8 @@ export function ServiceCall({ros, name, onSearching, onBack}) {
     <Text color='#aaaa00'>Service: {name}  Type: {service?.type ?? '?'}</Text>
     {status == 'loading' && <Text>Getting service type..</Text>}
     {editing && <>
-      <ControlledMultilineInput value={editor.current.text}
-        cursorIndex={editor.current.cursor} rows={1} maxRows={15} />
+      <Editor text={editor.current.text} cursor={editor.current.cursor}
+        rows={15} />
       {inputError && <Text color='red'>{inputError}</Text>}
     </>}
     {status == 'calling' && <Text>Calling..</Text>}
@@ -197,5 +217,27 @@ export function ServiceCall({ros, name, onSearching, onBack}) {
     <Text color='gray'>
       {editing && 'Ctrl-S: call  '}Esc: back
     </Text>
+  </Box>;
+}
+
+/** Multi-line text with a block cursor on the character at `cursor` (on a
+ * space at the end of a line), scrolled to keep the cursor in view. */
+function Editor({text, cursor, rows}) {
+  const lines = text.split('\n');
+  let row = 0, column = cursor;
+  while (column > lines[row].length) {
+    column -= lines[row].length + 1;
+    row++;
+  }
+  const top = Math.max(0, Math.min(row - rows + 1, lines.length - rows));
+  return <Box flexDirection='column' flexShrink={0}>
+    {lines.slice(top, top + rows).map((line, i) => i + top != row ?
+      <Text key={i}>{line || ' '}</Text> :
+      <Text key={i}>
+        {line.slice(0, column)}
+        <Text inverse>{line[column] ?? ' '}</Text>
+        {line.slice(column + 1)}
+      </Text>
+    )}
   </Box>;
 }

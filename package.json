@@ -26,7 +26,6 @@
   "dependencies": {
     "@transitive-sdk/utils-ros": "^0.17.1",
     "ink": "^6.8.0",
-    "ink-multiline-input": "^0.1.0",
     "lodash": "^4.17.20",
     "react": "^19.3.1",
     "tf-rosnodejs": "^0.3.1"

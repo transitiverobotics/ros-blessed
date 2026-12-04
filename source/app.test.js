@@ -163,6 +163,28 @@ describe('App', () => {
     unmount();
   });
 
+  it('replaces a character with Delete, without shifting the line', async () => {
+    let called;
+    const ros = {...fakeROS, callService: async (service, request) => {
+      called = request;
+      return {success: true, response: {}};
+    }};
+    const {lastFrame, stdin, unmount} = render(<App ros={ros} />);
+    const UP = '\u001B[A', HOME = '\u001B[H', DELETE = '\u001B[3~';
+    for (const k of ['2', '\r', UP, HOME, ...Array(7).fill('\u001B[C')]) {
+      stdin.write(k);
+      await tick();
+    }
+    // the cursor is on the 0 of `  "b": 0`, drawn over it, not before it
+    assert.match(lastFrame(), /^ {2}"b": 0$/m);
+    for (const k of [DELETE, '5', '\u0013']) {
+      stdin.write(k);
+      await tick();
+    }
+    assert.deepEqual(called, {a: 0, b: 5});
+    unmount();
+  });
+
   it('handles keys that arrive together, like Backspace and a digit', async () => {
     let called;
     const ros = {...fakeROS, callService: async (service, request) => {
