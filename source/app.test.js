@@ -126,9 +126,53 @@ describe('App', () => {
     stdin.write('\u001B'); // back to the list
     await tick();
     assert.match(lastFrame(), /\/add_two_ints/);
-    stdin.write('\r'); // needs arguments
+    stdin.write('\r'); // needs arguments: shows the request
     await tick();
-    assert.match(lastFrame(), /not supported yet. Request: {"a":0,"b":0}/);
+    assert.match(lastFrame(), /"a": 0,/);
+    assert.match(lastFrame(), /"b": 0/);
+    assert.match(lastFrame(), /Ctrl-S: call/);
+    unmount();
+  });
+
+  it('edits the request in place and calls the service again', async () => {
+    const calls = [];
+    const ros = {...fakeROS, callService: async (service, request) => {
+      calls.push(request);
+      return {success: true, response: {sum: request.a + request.b}};
+    }};
+    const {lastFrame, stdin, unmount} = render(<App ros={ros} />);
+    const type = async (...keys) => {
+      for (const k of keys) {
+        stdin.write(k);
+        await tick();
+      }
+    };
+    const LEFT = '\u001B[D', BACKSPACE = '\u007F', CTRL_S = '\u0013';
+    await type('2', '\r'); // /add_two_ints
+    // the cursor starts at the end: `{ "a": 0, "b": 0 }`; change b to 4
+    await type(LEFT, LEFT, BACKSPACE, '4');
+    await type(CTRL_S);
+    assert.deepEqual(calls, [{a: 0, b: 4}]);
+    assert.match(lastFrame(), /"sum": 4/);
+    // still in the editor: q is text, not quit
+    await type(BACKSPACE, '2', 'q'); // the cursor is after the 4
+    assert.match(lastFrame(), /"b": 2q/);
+    await type(BACKSPACE, CTRL_S);
+    assert.deepEqual(calls[1], {a: 0, b: 2});
+    assert.match(lastFrame(), /"sum": 2/);
+    unmount();
+  });
+
+  it('shows invalid JSON as an error and Esc goes back', async () => {
+    const {lastFrame, stdin, unmount} = render(<App ros={fakeROS} />);
+    for (const k of ['2', '\r', '\u007F', '\u0013']) {
+      stdin.write(k);
+      await tick();
+    }
+    assert.match(lastFrame(), /invalid JSON/);
+    stdin.write('\u001B');
+    await tick();
+    assert.match(lastFrame(), /\/talker\/trigger/); // the list
     unmount();
   });
 
