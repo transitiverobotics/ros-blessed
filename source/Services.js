@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Box, Text, useInput } from 'ink';
-import { TextArea } from 'react-ink-textarea';
+import { MultilineInput } from 'ink-multiline-input';
 import ScrollList from './ScrollList.js';
 import { log } from './utils.js';
 
@@ -88,8 +88,7 @@ export function ServiceCall({ros, name, onSearching, onBack}) {
     return () => onSearching?.(false);
   }, [editing]);
 
-  // The text is controlled here, so Ctrl-S sees the latest edit (also kept
-  // in a ref, as keys can arrive before a re-render); the TextArea keeps
+  // The text is kept here (and in a ref, for Ctrl-S); MultilineInput keeps
   // the cursor and handles the editing keys.
   const [text, setText] = useState(null);
   const textRef = useRef('');
@@ -100,21 +99,6 @@ export function ServiceCall({ros, name, onSearching, onBack}) {
   useEffect(() => {
     request !== null && text === null && changeText(request);
   }, [request]);
-  const textArea = useRef(null);
-  const cursorPos = useRef([0, 0]);
-
-  /** Delete the character under the cursor. TextArea treats the Delete key
-   * like Backspace. */
-  const deleteForward = () => {
-    const [line, column] = cursorPos.current;
-    const lines = textRef.current.split('\n');
-    const index = lines.slice(0, line).reduce((n, l) => n + l.length + 1, 0)
-      + column;
-    if (index < textRef.current.length) {
-      changeText(textRef.current.slice(0, index) +
-        textRef.current.slice(index + 1));
-    }
-  };
 
   const inFlight = useRef(false);
   const callWithText = async () => {
@@ -135,26 +119,25 @@ export function ServiceCall({ros, name, onSearching, onBack}) {
     }
   };
 
-  useInput((input, key) => {
+  // Esc and Ctrl-S are ours; other keys go to MultilineInput, which would
+  // otherwise type Ctrl-S as an "s".
+  const editorInput = (handler, isActive) => useInput((input, key) => {
     if (key.escape) {
       onBack?.();
     } else if (key.ctrl && input == 's') {
       callWithText();
-    } else if (key.delete) {
-      deleteForward();
+    } else {
+      handler(input, key);
     }
-  }, {isActive: editing});
+  }, {isActive});
 
   const {status, service, result, error} = state;
   return <Box flexDirection='column'>
     <Text color='#aaaa00'>Service: {name}  Type: {service?.type ?? '?'}</Text>
     {status == 'loading' && <Text>Getting service type..</Text>}
-    {editing && <>
-      <TextArea ref={textArea} focus value={text ?? ''} onChange={changeText}
-        onCursorChange={pos => cursorPos.current = pos}
-        onSubmit={() => textArea.current?.insert('\n')}
-        keybindings={{Delete: false}} viewportLines={15}
-        disableCursorBlink />
+    {editing && text !== null && <>
+      <MultilineInput value={text} onChange={changeText}
+        focus={editing} useCustomInput={editorInput} rows={1} maxRows={15} />
       {inputError && <Text color='red'>{inputError}</Text>}
     </>}
     {status == 'calling' && <Text>Calling..</Text>}

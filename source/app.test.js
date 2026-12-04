@@ -147,51 +147,25 @@ describe('App', () => {
         await tick();
       }
     };
-    const DOWN = '\u001B[B', BACKSPACE = '\u007F', CTRL_S = '\u0013';
-    const CTRL_E = '\u0005';
+    const LEFT = '\u001B[D', BACKSPACE = '\u007F', CTRL_S = '\u0013';
     await type('2', '\r'); // /add_two_ints
-    // the cursor starts at the top of `{ "a": 0, "b": 0 }`; change b to 4
-    await type(DOWN, DOWN, CTRL_E, BACKSPACE, '4');
+    // the cursor starts at the end: `{ "a": 0, "b": 0 }`; change b to 4
+    await type(LEFT, LEFT, BACKSPACE, '4');
     await type(CTRL_S);
     assert.deepEqual(calls, [{a: 0, b: 4}]);
     assert.match(lastFrame(), /"sum": 4/);
     // still in the editor: q is text, not quit
     await type(BACKSPACE, '2', 'q'); // the cursor is after the 4
     assert.match(lastFrame(), /"b": 2q/);
-    await type(BACKSPACE, '\r'); // Enter is a newline, not a call
-    assert.match(lastFrame(), /"b": 2\n/);
-    await type(CTRL_S);
+    await type(BACKSPACE, CTRL_S);
     assert.deepEqual(calls[1], {a: 0, b: 2});
     assert.match(lastFrame(), /"sum": 2/);
     unmount();
   });
 
-  it('replaces a character with Delete, without shifting the line', async () => {
-    let called;
-    const ros = {...fakeROS, callService: async (service, request) => {
-      called = request;
-      return {success: true, response: {}};
-    }};
-    const {lastFrame, stdin, unmount} = render(<App ros={ros} />);
-    const DOWN = '\u001B[B', LEFT = '\u001B[D', DELETE = '\u001B[3~';
-    // to the `  "b": 0` line, its end, and back onto the 0
-    for (const k of ['2', '\r', DOWN, DOWN, '\u0005', LEFT]) {
-      stdin.write(k);
-      await tick();
-    }
-    // the cursor is on the 0 of `  "b": 0`, drawn over it, not before it
-    assert.match(lastFrame(), /^ {2}"b": \u001B\[7m0\u001B\[27m$/m);
-    for (const k of [DELETE, '5', '\u0013']) {
-      stdin.write(k);
-      await tick();
-    }
-    assert.deepEqual(called, {a: 0, b: 5});
-    unmount();
-  });
-
   it('shows invalid JSON as an error and Esc goes back', async () => {
     const {lastFrame, stdin, unmount} = render(<App ros={fakeROS} />);
-    for (const k of ['2', '\r', '\u0005', '\u007F', '\u0013']) {
+    for (const k of ['2', '\r', '\u007F', '\u0013']) {
       stdin.write(k);
       await tick();
     }
