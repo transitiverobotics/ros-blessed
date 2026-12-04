@@ -2,7 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Box, Text, useInput } from 'ink';
 import ScrollList from './ScrollList.js';
 import { log } from './utils.js';
-import { templateFields, setField, formatValue, parseValue, responseJSON }
+import { templateFields, setField, formatValue, parseValue, editLine,
+  plainTemplate,
+  responseJSON }
   from './form.js';
 
 const errorText = (err) => String(err?.message ?? err);
@@ -54,6 +56,24 @@ function RequestForm({request, onChange, onCall, onSearching, busy}) {
   const busyRef = useRef(busy);
   busyRef.current = busy;
 
+  // set while the key that saved a field is handled, so the list doesn't
+  // take that same Enter as "edit this field" again
+  const justSaved = useRef(false);
+
+  const save = (edit) => {
+    try {
+      const next = setField(requestRef.current, edit.path,
+        parseValue(edit.text, edit.value));
+      requestRef.current = next;
+      onChange(next);
+      stopEditing();
+      justSaved.current = true;
+      setImmediate(() => { justSaved.current = false; });
+    } catch (err) {
+      setEditing({...edit, error: err.message});
+    }
+  };
+
   useInput((input, key) => {
     const edit = editRef.current;
     if (!edit) {
@@ -62,29 +82,29 @@ function RequestForm({request, onChange, onCall, onSearching, busy}) {
       }
       return;
     }
-    // the Enter that opened this field reaches us too: skip it
-    if (!edit.armed) return;
+    // The Enter that opened this field may reach us too (depending on the
+    // order of the input handlers): skip that one Enter.
+    if (!edit.armed) {
+      edit.armed = true;
+      if (key.return) return;
+    }
     if (key.escape) {
       stopEditing();
     } else if (key.return) {
-      try {
-        const next = setField(requestRef.current, edit.path,
-          parseValue(edit.text, edit.value));
-        requestRef.current = next;
-        onChange(next);
-        stopEditing();
-      } catch (err) {
-        setEditing({...edit, error: err.message});
-      }
-    } else if (key.backspace || key.delete) {
-      setEditing({...edit, text: edit.text.slice(0, -1), error: null});
-    } else if (input && !key.ctrl && !key.meta) {
-      setEditing({...edit, text: edit.text + input, error: null});
+      save(edit);
+    } else if (input.includes('\r') && !key.ctrl && !key.meta) {
+      // fast typing: text and Enter arrived together, e.g. "abc\r"
+      const typed = editLine(edit, input.slice(0, input.indexOf('\r')), {});
+      save({...edit, ...typed});
+    } else {
+      const next = editLine(edit, input, key);
+      if (next) setEditing({...edit, ...next, error: null});
     }
   });
 
   return <Box flexDirection='column'>
-    <ScrollList items={fields} active={editing === null} reserved={8}
+    <ScrollList items={fields} reserved={8}
+      active={() => !editRef.current && !justSaved.current}
       getLabel={field => field.path.join('.')}
       onSearching={value => {
         listSearching.current = value;
@@ -96,22 +116,24 @@ function RequestForm({request, onChange, onCall, onSearching, busy}) {
         <Text color='cyan'>{formatValue(field.value)}</Text>
       </>}
       onSelect={field => {
-        const edit = {path: field.path, value: field.value,
-          text: formatValue(field.value), error: null, armed: false};
+        const text = formatValue(field.value);
+        const edit = {path: field.path, value: field.value, text,
+          cursor: text.length, error: null, armed: false};
         setEditing(edit);
-        // take keys once the Enter that opened the field is handled
-        setImmediate(() => editRef.current == edit &&
-          setEditing({...edit, armed: true}));
+        // after this key, all keys are for the field
+        setImmediate(() => { edit.armed = true; });
         onSearching?.(true); // typed keys go to the field, not the hotkeys
       }}
     />
     {editing && <Text>
       <Text color='yellow'>{editing.path.join('.')}: </Text>
-      {editing.text}<Text inverse> </Text>
+      {editing.text.slice(0, editing.cursor)}
+      <Text inverse>{editing.text[editing.cursor] ?? ' '}</Text>
+      {editing.text.slice(editing.cursor + 1)}
     </Text>}
     {editing?.error && <Text color='red'>{editing.error}</Text>}
     <Text color='gray'>
-      {editing ? 'Enter: save  Esc: cancel' :
+      {editing ? '←→ Home/End: move  Enter: save  Esc: cancel' :
         'Enter: edit field  c: call  Esc: back'}
     </Text>
   </Box>;
@@ -148,8 +170,8 @@ export function ServiceCall({ros, name, onSearching}) {
       const service = await ros.getService(name);
       if (!service) {
         set({status: 'error', error: `unable to get the type of ${name}`});
-      } else if (templateFields(service.template).length > 0) {
-        mounted.current && setRequest(service.template);
+      } else if (templateFields(plainTemplate(service.template)).length > 0) {
+        mounted.current && setRequest(plainTemplate(service.template));
         set({status: 'form', service});
       } else {
         await call(service, {});

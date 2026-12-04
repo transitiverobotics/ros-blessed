@@ -149,7 +149,7 @@ describe('App', () => {
     await type('\r'); // edit a
     await type(BACKSPACE, 'x');
     await type('\r');
-    assert.match(lastFrame(), /'x' is not a number/);
+    assert.match(lastFrame(), /x is not valid JSON/);
     await type(BACKSPACE, '1', '2');
     await type('\r');
     assert.match(lastFrame(), /a: 12/);
@@ -159,7 +159,7 @@ describe('App', () => {
     // 'q' goes into the field instead of quitting the app
     await type(BACKSPACE, '3', 'q');
     await type('\r');
-    assert.match(lastFrame(), /'3q' is not a number/);
+    assert.match(lastFrame(), /3q is not valid JSON/);
     await type(BACKSPACE, '0');
     await type('\r');
     assert.match(lastFrame(), /b: 30/);
@@ -183,6 +183,22 @@ describe('App', () => {
     assert.deepEqual(fakeROS.lastCall,
       {name: '/add_two_ints', request: {a: 7, b: 0}});
     assert.match(lastFrame(), /a: 7/);
+    unmount();
+  });
+
+  it('moves the cursor within a value', async () => {
+    const {lastFrame, stdin, unmount} = render(<App ros={fakeROS} />);
+    const HOME = '\u001B[H';
+    for (const k of ['2', '\r', '\r']) { // edit a, which is 0
+      stdin.write(k);
+      await tick();
+    }
+    for (const k of [HOME, '1', '\r', 'c']) {
+      stdin.write(k);
+      await tick();
+    }
+    assert.match(lastFrame(), /a: 10/);
+    assert.deepEqual(fakeROS.lastCall.request, {a: 10, b: 0});
     unmount();
   });
 

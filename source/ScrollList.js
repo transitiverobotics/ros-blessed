@@ -19,12 +19,26 @@ import { useTerminalSize } from './terminal.js';
   - onKey(input, key, item): called for other keys
   - onSearching(bool): called when search mode starts or ends
   - reserved: rows used by the rest of the UI (tab bar, status line)
-  - active: false to ignore keys, e.g., while another input is open
+  - active: false, or a function returning false, to ignore keys, e.g.,
+    while another input is open. A function is checked on each key, so it
+    takes effect at once, without waiting for a re-render.
 */
 export default function ScrollList({items, renderItem, getLabel, onSelect,
   onKey, onSearching, reserved = 3, active = true}) {
 
-  const [cursor, setCursor] = useState(0);
+  const [cursor, setCursorState] = useState(0);
+  // Like the search, the cursor and items are also kept in refs: the input
+  // handler can run before Ink subscribed the one from the latest render,
+  // and Enter must select what is highlighted, not an older position.
+  const cursorRef = useRef(0);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const setCursor = (update) => {
+    const value = typeof update == 'function' ? update(cursorRef.current)
+      : update;
+    cursorRef.current = value;
+    setCursorState(value);
+  };
   const [search, setSearchState] = useState(null); // null = not searching
   // Keys can arrive faster than React re-renders (e.g., pasted or fast
   // typing), so keep the current search in a ref the input handler reads.
@@ -47,11 +61,15 @@ export default function ScrollList({items, renderItem, getLabel, onSelect,
   };
 
   const jumpTo = (query) => {
-    const index = items.findIndex(item => getLabel(item).includes(query));
+    const index = itemsRef.current.findIndex(item =>
+      getLabel(item).includes(query));
     if (index >= 0) setCursor(index);
   };
 
   useInput((input, key) => {
+    if (!(typeof active == 'function' ? active() : active)) return;
+    const items = itemsRef.current;
+    const cursor = cursorRef.current;
     const last = items.length - 1;
     const search = searchRef.current;
     if (key.upArrow) setCursor(c => Math.max(0, c - 1));
@@ -75,7 +93,7 @@ export default function ScrollList({items, renderItem, getLabel, onSelect,
     else if (key.return) items[cursor] && onSelect?.(items[cursor]);
     else if (input == '/' && getLabel) setSearching('');
     else onKey?.(input, key, items[cursor]);
-  }, {isActive: active});
+  });
 
   // same as lineselect: scroll once the cursor gets close to the bottom
   const margin = Math.min(3, visibleRows - 1);
